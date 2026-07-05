@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ServeLab — Serve Analyser</title>
+<style>
+  :root{
+    --court:#12457c;        /* US Open court blue */
+    --court-deep:#0a2c52;
+    --line:#f2f5f7;         /* court line white */
+    --ball:#d8e94a;         /* optic yellow, muted */
+    --good:#7fd67f;
+    --warn:#ffb75e;
+    --ink:#eaf1f8;
+    --dim:#9db4cc;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;
+    background:linear-gradient(180deg,var(--court-deep) 0%,var(--court) 60%);
+    color:var(--ink);
+    min-height:100dvh;
+    display:flex;flex-direction:column;
+  }
+  header{
+    padding:14px 18px 10px;
+    display:flex;align-items:baseline;justify-content:space-between;
+    border-bottom:2px solid var(--line);
+  }
+  h1{
+    font-size:20px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;
+  }
+  h1 .dot{color:var(--ball)}
+  .tag{font-size:11px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
+
+  /* ---- video stage ---- */
+  .stage{
+    position:relative;margin:14px;border:2px solid var(--line);border-radius:4px;
+    overflow:hidden;background:#000;aspect-ratio:3/4;max-height:62dvh;
+  }
+  video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  video{transform:scaleX(1)}
+  .stage.mirrored video,.stage.mirrored canvas{transform:scaleX(-1)}
+
+  .hud{
+    position:absolute;left:0;right:0;bottom:0;
+    display:flex;gap:8px;padding:10px;
+    background:linear-gradient(180deg,transparent,rgba(4,16,32,.82));
+  }
+  .chip{
+    flex:1;text-align:center;padding:6px 4px;border:1px solid rgba(242,245,247,.35);
+    border-radius:3px;background:rgba(10,44,82,.55);backdrop-filter:blur(4px);
+  }
+  .chip b{display:block;font-size:20px;font-variant-numeric:tabular-nums;color:var(--ball)}
+  .chip span{font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+
+  .rec-flag{
+    position:absolute;top:10px;left:10px;display:none;align-items:center;gap:6px;
+    font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;
+    background:rgba(200,30,30,.85);padding:5px 10px;border-radius:3px;
+  }
+  .rec-flag::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.2}}
+  .stage.recording .rec-flag{display:flex}
+
+  .status{
+    position:absolute;top:10px;right:10px;font-size:11px;color:var(--dim);
+    background:rgba(10,44,82,.6);padding:5px 9px;border-radius:3px;letter-spacing:.05em;
+  }
+
+  /* ---- controls ---- */
+  .controls{display:flex;gap:10px;padding:0 14px}
+  button{
+    flex:1;padding:15px 8px;font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
+    border:2px solid var(--line);border-radius:4px;background:transparent;color:var(--ink);
+    cursor:pointer;transition:background .15s;
+  }
+  button.primary{background:var(--ball);border-color:var(--ball);color:#12300f}
+  button:disabled{opacity:.35}
+  .row{display:flex;gap:10px;padding:10px 14px;align-items:center}
+  .row label{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  select{
+    background:var(--court-deep);color:var(--ink);border:1px solid rgba(242,245,247,.4);
+    border-radius:3px;padding:7px 10px;font-size:13px;
+  }
+
+  /* ---- results ---- */
+  .results{margin:6px 14px 24px;display:none}
+  .results.show{display:block}
+  .results h2{
+    font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--ball);
+    border-bottom:1px solid rgba(242,245,247,.35);padding-bottom:6px;margin-bottom:2px;
+  }
+  .metric{
+    display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+    padding:11px 0;border-bottom:1px solid rgba(242,245,247,.14);
+  }
+  .metric .name{font-size:13px;font-weight:600}
+  .metric .range{font-size:10px;color:var(--dim);display:block;margin-top:2px}
+  .metric .val{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .metric .val.good{color:var(--good)}
+  .metric .val.warn{color:var(--warn)}
+  .verdict{margin-top:12px;font-size:13px;line-height:1.5;color:var(--ink);background:rgba(10,44,82,.5);border-left:3px solid var(--ball);padding:10px 12px;border-radius:0 3px 3px 0}
+
+  .note{padding:0 16px 20px;font-size:11px;color:var(--dim);line-height:1.5}
+  .overlay-msg{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    text-align:center;padding:24px;font-size:14px;line-height:1.6;color:var(--dim);background:var(--court-deep);
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Serve<span class="dot">·</span>Lab</h1>
+  <span class="tag">single-camera serve analysis</span>
+</header>
+
+<div class="stage" id="stage">
+  <div class="overlay-msg" id="msg">Tap <b>&nbsp;Start camera&nbsp;</b> below and allow camera access.<br><br>Stand side-on, 3–4 m from the phone, full body in frame.</div>
+  <video id="video" playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div class="rec-flag">Rec</div>
+  <div class="status" id="status">camera off</div>
+  <div class="hud">
+    <div class="chip"><b id="kneeLive">–</b><span>knee °</span></div>
+    <div class="chip"><b id="elbowLive">–</b><span>hit elbow °</span></div>
+    <div class="chip"><b id="reachLive">–</b><span>reach</span></div>
+  </div>
+</div>
+
+<div class="row">
+  <label for="hand">Hitting arm</label>
+  <select id="hand">
+    <option value="right" selected>Right</option>
+    <option value="left">Left</option>
+  </select>
+  <label for="cam">Camera</label>
+  <select id="cam">
+    <option value="environment" selected>Rear</option>
+    <option value="user">Front</option>
+  </select>
+</div>
+
+<div class="controls">
+  <button id="startBtn" class="primary">Start camera</button>
+  <button id="recBtn" disabled>Record serve</button>
+</div>
+
+<div class="results" id="results">
+  <h2>Serve report</h2>
+  <div class="metric">
+    <div><span class="name">Knee bend (deepest)</span><span class="range">Target 110–140° · deeper bend = more leg drive</span></div>
+    <div class="val" id="rKnee">–</div>
+  </div>
+  <div class="metric">
+    <div><span class="name">Hitting elbow at trophy</span><span class="range">Target 80–110° · cocked, not collapsed</span></div>
+    <div class="val" id="rTrophy">–</div>
+  </div>
+  <div class="metric">
+    <div><span class="name">Arm extension at contact</span><span class="range">Target 160°+ · full reach at the top</span></div>
+    <div class="val" id="rContact">–</div>
+  </div>
+  <div class="metric">
+    <div><span class="name">Contact height</span><span class="range">Wrist height vs standing head height</span></div>
+    <div class="val" id="rHeight">–</div>
+  </div>
+  <div class="verdict" id="verdict"></div>
+</div>
+
+<p class="note">Prototype: 2D single-camera analysis. Angles are approximate and view-dependent — film side-on (hitting arm nearest camera) for best results. Racquet and ball are not tracked.</p>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const stage = document.getElementById('stage');
+const msg = document.getElementById('msg');
+const statusEl = document.getElementById('status');
+const startBtn = document.getElementById('startBtn');
+const recBtn = document.getElementById('recBtn');
+const resultsEl = document.getElementById('results');
+
+const L = { // MediaPipe landmark indices
+  nose:0, lShoulder:11, rShoulder:12, lElbow:13, rElbow:14, lWrist:15, rWrist:16,
+  lHip:23, rHip:24, lKnee:25, rKnee:26, lAnkle:27, rAnkle:28
+};
+const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+
+let pose=null, running=false, recording=false, frames=[], recTimer=null, standingHeadY=null;
+
+function angle(a,b,c){
+  const v1={x:a.x-b.x,y:a.y-b.y}, v2={x:c.x-b.x,y:c.y-b.y};
+  const dot=v1.x*v2.x+v1.y*v2.y;
+  const m=Math.hypot(v1.x,v1.y)*Math.hypot(v2.x,v2.y);
+  if(!m) return null;
+  return Math.round(Math.acos(Math.max(-1,Math.min(1,dot/m)))*180/Math.PI);
+}
+const vis = lm => lm && lm.visibility>0.5;
+
+function onResults(res){
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const lm = res.poseLandmarks;
+  if(!lm){ statusEl.textContent='no player detected'; return; }
+  statusEl.textContent = recording ? 'analysing…' : 'tracking';
+
+  // skeleton
+  ctx.strokeStyle='rgba(216,233,74,.9)'; ctx.lineWidth=3; ctx.lineCap='round';
+  for(const [a,b] of BONES){
+    if(vis(lm[a])&&vis(lm[b])){
+      ctx.beginPath();
+      ctx.moveTo(lm[a].x*canvas.width, lm[a].y*canvas.height);
+      ctx.lineTo(lm[b].x*canvas.width, lm[b].y*canvas.height);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle='#f2f5f7';
+  for(const i of Object.values(L)){
+    if(vis(lm[i])){ ctx.beginPath(); ctx.arc(lm[i].x*canvas.width,lm[i].y*canvas.height,4,0,7); ctx.fill(); }
+  }
+
+  const right = document.getElementById('hand').value==='right';
+  const S=lm[right?L.rShoulder:L.lShoulder], E=lm[right?L.rElbow:L.lElbow], W=lm[right?L.rWrist:L.lWrist];
+  const tossW=lm[right?L.lWrist:L.rWrist];
+  const H=lm[right?L.rHip:L.lHip], K=lm[right?L.rKnee:L.lKnee], A=lm[right?L.rAnkle:L.lAnkle];
+  const nose=lm[L.nose];
+
+  const knee = (vis(H)&&vis(K)&&vis(A)) ? angle(H,K,A) : null;
+  const elbow = (vis(S)&&vis(E)&&vis(W)) ? angle(S,E,W) : null;
+  const reach = (vis(W)&&vis(nose)) ? (nose.y - W.y) : null; // + means wrist above head
+
+  document.getElementById('kneeLive').textContent = knee ?? '–';
+  document.getElementById('elbowLive').textContent = elbow ?? '–';
+  document.getElementById('reachLive').textContent = reach==null ? '–' : (reach>0? '↑':'↓');
+
+  if(!recording && standingHeadY===null && vis(nose)) standingHeadY = nose.y;
+
+  if(recording){
+    frames.push({knee, elbow, wristY: vis(W)?W.y:null, tossY: vis(tossW)?tossW.y:null, noseY: vis(nose)?nose.y:null});
+  }
+}
+
+async function startCamera(){
+  startBtn.disabled = true; startBtn.textContent='Loading…';
+  try{
+    const facing = document.getElementById('cam').value;
+    stage.classList.toggle('mirrored', facing==='user');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:facing, width:{ideal:1280}, height:{ideal:720}}, audio:false
+    });
+    video.srcObject = stream; await video.play();
+    msg.style.display='none';
+
+    pose = new Pose({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`});
+    pose.setOptions({modelComplexity:1, smoothLandmarks:true, minDetectionConfidence:0.5, minTrackingConfidence:0.5});
+    pose.onResults(onResults);
+
+    running = true;
+    const loop = async ()=>{
+      if(!running) return;
+      if(video.readyState>=2) await pose.send({image:video});
+      requestAnimationFrame(loop);
+    };
+    loop();
+    startBtn.textContent='Camera on'; recBtn.disabled=false;
+    statusEl.textContent='tracking';
+  }catch(e){
+    msg.style.display='flex';
+    msg.innerHTML = 'Camera unavailable: '+e.message+'<br><br>Open this file in Safari or Chrome directly and allow camera access (HTTPS or local file required).';
+    startBtn.disabled=false; startBtn.textContent='Start camera';
+  }
+}
+
+function startRecording(){
+  frames=[]; standingHeadY=null; recording=true;
+  stage.classList.add('recording');
+  resultsEl.classList.remove('show');
+  recBtn.textContent='Stop';
+  recTimer = setTimeout(stopRecording, 8000); // auto-stop after 8s
+}
+function stopRecording(){
+  recording=false; clearTimeout(recTimer);
+  stage.classList.remove('recording');
+  recBtn.textContent='Record serve';
+  analyse();
+}
+
+function grade(el, val, lo, hi, suffix='°'){
+  if(val==null){ el.textContent='n/a'; el.className='val'; return false; }
+  el.textContent = val+suffix;
+  const ok = val>=lo && val<=hi;
+  el.className = 'val '+(ok?'good':'warn');
+  return ok;
+}
+
+function analyse(){
+  const f = frames.filter(x=>x.knee!==null||x.elbow!==null);
+  if(f.length<10){
+    document.getElementById('verdict').textContent='Not enough tracked frames — make sure your whole body stays in view, then record again.';
+    resultsEl.classList.add('show');
+    return;
+  }
+  // deepest knee bend = min knee angle
+  const knees=f.map(x=>x.knee).filter(x=>x!==null);
+  const minKnee = knees.length? Math.min(...knees):null;
+
+  // trophy proxy: frame where toss wrist is highest (min tossY)
+  let trophyElbow=null, best=Infinity;
+  for(const x of f){ if(x.tossY!==null && x.tossY<best && x.elbow!==null){ best=x.tossY; trophyElbow=x.elbow; } }
+
+  // contact proxy: frame where hitting wrist is highest
+  let contactElbow=null, contactWristY=null, bestW=Infinity;
+  for(const x of f){ if(x.wristY!==null && x.wristY<bestW){ bestW=x.wristY; contactElbow=x.elbow; contactWristY=x.wristY; } }
+
+  // contact height vs standing head
+  let heightPct=null;
+  if(contactWristY!==null && standingHeadY!==null){
+    heightPct = Math.round((standingHeadY - contactWristY)*100); // % of frame height above head
+  }
+
+  const g1=grade(document.getElementById('rKnee'), minKnee, 110,140);
+  const g2=grade(document.getElementById('rTrophy'), trophyElbow, 80,110);
+  const g3=grade(document.getElementById('rContact'), contactElbow, 160,200);
+  const hEl=document.getElementById('rHeight');
+  if(heightPct===null){ hEl.textContent='n/a'; hEl.className='val'; }
+  else{ hEl.textContent=(heightPct>0?'+':'')+heightPct+'%'; hEl.className='val '+(heightPct>8?'good':'warn'); }
+
+  const tips=[];
+  if(minKnee!==null && minKnee>140) tips.push('Knee bend is shallow — load deeper before you drive up.');
+  if(minKnee!==null && minKnee<110) tips.push('Very deep knee bend — fine if you can explode out of it, but check timing.');
+  if(trophyElbow!==null && trophyElbow>110) tips.push('Hitting arm looks too straight at trophy — keep the elbow cocked near 90°.');
+  if(trophyElbow!==null && trophyElbow<80) tips.push('Elbow collapses at trophy — open the angle slightly.');
+  if(contactElbow!==null && contactElbow<160) tips.push('Not fully extended at contact — reach up, contact should be at full stretch.');
+  if(heightPct!==null && heightPct<=8) tips.push('Contact point is low — toss higher/further in front and hit at the top of your reach.');
+  document.getElementById('verdict').textContent = tips.length? tips.join(' ') : 'Solid fundamentals on this serve — knee load, trophy position and extension all in range. Repeat and check consistency.';
+  resultsEl.classList.add('show');
+}
+
+startBtn.addEventListener('click', startCamera);
+recBtn.addEventListener('click', ()=> recording? stopRecording(): startRecording());
+document.getElementById('cam').addEventListener('change', ()=>{
+  if(running){ running=false; video.srcObject?.getTracks().forEach(t=>t.stop()); startCamera(); }
+});
+</script>
+</body>
+</html>
